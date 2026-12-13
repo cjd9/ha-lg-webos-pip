@@ -18,7 +18,7 @@ show:
     mode:
       selector:
         select:
-          options: [mjpeg, snapshot, hls, webrtc]
+          options: [mjpeg, snapshot, hls, webrtc, live]
           translation_key: mode
     position:
       selector:

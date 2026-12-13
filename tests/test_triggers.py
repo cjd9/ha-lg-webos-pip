@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
@@ -215,6 +216,20 @@ async def test_show_and_close_actions(hass: HomeAssistant, tv, webos_calls) -> N
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "close", {"tv": "media_player.other"}, blocking=True)
+
+
+@pytest.mark.parametrize("mode", ["mjpeg", "snapshot", "hls", "webrtc", "live"])
+async def test_show_passes_the_mode(hass: HomeAssistant, tv, webos_calls, mode: str) -> None:
+    await setup_entry(hass, make_entry())
+    await hass.services.async_call(DOMAIN, "show", {"camera": CAMERA, "mode": mode}, blocking=True)
+    assert launched(webos_calls) == [EXPECTED_PIP | {"mode": mode}]
+
+
+async def test_show_rejects_unknown_mode(hass: HomeAssistant, tv, webos_calls) -> None:
+    await setup_entry(hass, make_entry())
+    with pytest.raises(vol.Invalid):
+        await hass.services.async_call(DOMAIN, "show", {"camera": CAMERA, "mode": "rtsp"}, blocking=True)
+    assert webos_calls == []
 
 
 async def test_send_connection_needs_token(hass: HomeAssistant, tv, webos_calls) -> None:

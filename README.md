@@ -25,7 +25,7 @@ Verified on an LG OLED G4 (webOS 24, firmware 43.21.73) in Developer Mode, witho
 1. A trigger fires in Home Assistant, e.g. the doorbell's binary sensor turns `on`.
 2. The integration calls `webostv.command` → `system.launcher/launch` with the HA PIP app ID and parameters: camera, position, size, timeout.
 3. The app draws the PIP in a transparent, passive window (a private webOS window type that takes neither focus nor the remote). Only the PIP box is visible over the current picture, and the remote keeps controlling what you're watching.
-4. The app connects to Home Assistant's WebSocket API with a long-lived token and asks HA for a signed stream URL. MJPEG by default; HLS, WebRTC and snapshots are also available.
+4. The app connects to Home Assistant's WebSocket API with a long-lived token and asks HA for a signed stream URL. MJPEG by default; HLS, WebRTC, snapshots and `live` (snapshots until WebRTC starts) are also available.
 5. After the timeout the box disappears, and the app keeps running out of sight for the next PIP.
 
 **Why the app stays running:** launching any app makes webOS stop the app in front. YouTube, for one, unloads its video and leaves a black screen. Relaunching an app that's already running doesn't. So the integration starts the TV app in the background whenever the TV sits on its home screen, where that interrupts nothing, and every PIP after that is a relaunch. Turn this off with the **Keep the TV app running in the background** option.
@@ -41,7 +41,7 @@ Verified on an LG OLED G4 (webOS 24, firmware 43.21.73) in Developer Mode, witho
 
 | TV | Firmware | Result | Reported in |
 |---|---|---|---|
-| OLED83G45LW (G4, 2024) | 43.21.96 | MJPEG and WebRTC (UniFi doorbell); YouTube, Netflix and Oneplay keep playing under a PIP | maintainer |
+| OLED83G45LW (G4, 2024) | 43.21.96 | MJPEG, WebRTC and live (UniFi doorbell); YouTube, Netflix and Oneplay keep playing under a PIP | maintainer |
 | OLED65G4 (G4, 2024) | 23.23.30 | Works with MJPEG | #7 |
 | 32LR60006LA | 13.50.35 | Works | #8 |
 | OLED65C1PVA (C1, 2021, webOS 6) | | MJPEG and WebRTC; Netflix and YouTube keep playing under a PIP (main after #16) | #15 |
@@ -191,7 +191,8 @@ action: lg_webos_pip.close
 | `mjpeg` (default) | Drawn as an image, so it works over live TV without a second video decoder. HA converts the stream, which costs some HA CPU. Verified on the G4. |
 | `snapshot` | Polls still images (2 per second by default). Works with every camera. |
 | `hls` | Real video with audio, a few seconds behind. Needs a second hardware decoder while the TV plays something, which depends on the model and content. |
-| `webrtc` | Lowest latency (HA 2024.11+ with go2rtc). Same decoder caveat as HLS. |
+| `webrtc` | Lowest latency (HA 2024.11+ with go2rtc). Same decoder caveat as HLS. The first frame waits for the camera's next keyframe, so it can take a few seconds to appear. |
+| `live` | Shows snapshots straight away and starts WebRTC underneath them. The video takes over from its first frame. If WebRTC fails or shows nothing for 15 s, MJPEG takes over, then snapshots if MJPEG fails too. Use it when WebRTC is slow to start on your TV or camera. |
 
 ## Launch parameters (advanced)
 
@@ -214,12 +215,13 @@ data:
 |---|---|
 | `camera` / `url` | what to show (`url` wins) |
 | `title` | label in the box (default: camera name) |
-| `mode` | `mjpeg`, `snapshot`, `hls`, `webrtc` |
+| `mode` | `mjpeg`, `snapshot`, `hls`, `webrtc`, `live` |
 | `position` | `top-right`, `top-left`, `bottom-right`, `bottom-left` |
 | `size` | width in % of the screen (10–100) |
 | `timeout` | seconds until it closes, `0` = until closed |
 | `muted` | `false` to play audio (HLS, WebRTC, video URLs) |
-| `refresh` | ms between stills in `snapshot` mode (default 500) |
+| `refresh` | ms between stills in `snapshot` and `live` mode (default 500) |
+| `debug: true` | show what is on screen and how long each step took, e.g. `webrtc: snapshot 0.3 s · ice 0.4 s · live 5.3 s` |
 | `close: true` | close the PIP |
 | `connect: {url, token}` | store the HA connection on the TV |
 | `standby: true` | start (or keep) the app running in the background without showing anything |
@@ -243,6 +245,7 @@ Launching again while the PIP is open swaps the feed and restarts the timer.
 | PIP shows "Not set up yet" | Enter the URL and token in the integration and press **Send connection to TV**, or use the TV setup screen. |
 | "Authentication failed" | The token was deleted or mistyped. Create a new one. |
 | A video stops (black screen) when the PIP appears | The TV app wasn't running yet. Check the **Keep the TV app running in the background** option, and go to the TV's home screen once after turning it on. |
+| WebRTC takes several seconds to start | Use `mode: live` to see snapshots until the video starts. To find out where the time goes, launch with `debug: true` (see [Launch parameters](#launch-parameters-advanced)). If most of it comes after `ice`, the TV is waiting for the camera's next keyframe: a shorter keyframe interval in the camera's settings helps. |
 | Black box, spinner forever | Try `mode: snapshot`. Check that the TV can reach the HA URL (not `homeassistant.local` unless the TV resolves it). |
 | The PIP never appears over other apps, but nothing is interrupted (webOS 5 and older) | The TV likely ignores the window switch the app uses. Build the overlay version: `cd webos-app && npm install && WINDOW_TYPE=overlay npm run install-tv`. Each PIP then starts the app, which can briefly interrupt the video. Please report the result in [#18](https://github.com/iDaddyCz/ha-lg-webos-pip/issues/18). |
 | App vanished from the TV | The Developer Mode session expired. Extend it and reinstall the app. |
@@ -255,6 +258,8 @@ Launching again while the PIP is open swaps the feed and restarts the timer.
 cd webos-app && npm install
 npm run mock                  # then open http://localhost:8124/tv.html
                               #   ?camera=camera.garden&mode=hls  -> PIP
+                              #   ?camera=camera.garden&mode=live&debug=true&rtc=slow
+                              #       WebRTC answers after 6 s (rtc=dark: no video, rtc=fail: error)
                               #   (no params)                     -> setup screen
 npm run install-tv            # build, package and install on the TV registered as "tv"
 npm run inspect               # Chrome DevTools for the app on the TV

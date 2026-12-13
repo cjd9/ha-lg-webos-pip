@@ -2,6 +2,9 @@
 //   npm run mock   ->  open http://localhost:8124/tv.html
 // Implements just the WebSocket commands the app uses, plus camera_proxy,
 // camera_proxy_stream (MJPEG) and HLS fed by an ffmpeg test pattern.
+// WebRTC offers are answered by the mock TV page itself with a canvas stream;
+// tv.html?rtc=slow (answer after 6 s), rtc=dark (no video) or rtc=fail (error)
+// exercise the live mode's fallbacks.
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -55,6 +58,32 @@ iframe{position:absolute;inset:0;width:1920px;height:1080px;border:0;background:
   const fit=()=>tv.style.transform='scale('+Math.min(innerWidth/1920,innerHeight/1080)+')';
   addEventListener('resize',fit);fit();
   document.getElementById('app').src='/app/index.html'+location.search;
+
+  // Camera side of WebRTC: a canvas with a running clock, sent to the app.
+  const rtc=new URLSearchParams(location.search).get('rtc')||'';
+  const canvas=Object.assign(document.createElement('canvas'),{width:1280,height:720});
+  const g=canvas.getContext('2d');
+  setInterval(()=>{const d=new Date();g.fillStyle='#14532d';g.fillRect(0,0,1280,720);
+    g.fillStyle='#fff';g.font='bold 120px sans-serif';g.fillText('WebRTC',80,260);
+    g.font='96px monospace';g.fillText(d.toTimeString().slice(0,8)+'.'+Math.floor(d.getMilliseconds()/100),80,420);},40);
+  const cam=canvas.captureStream(25);
+  const peers={};
+  const sock=new WebSocket('ws://'+location.host+'/mock-rtc');
+  const tell=(m)=>sock.send(JSON.stringify(m));
+  sock.onmessage=async(e)=>{
+    const m=JSON.parse(e.data);
+    if(m.type==='candidate'){peers[m.session]?.addIceCandidate(m.candidate).catch(()=>{});return;}
+    if(m.type!=='offer')return;
+    if(rtc==='fail')return tell({type:'error',session:m.session,message:'mock WebRTC failure (rtc=fail)'});
+    if(rtc==='slow')await new Promise((r)=>setTimeout(r,6000));
+    const pc=peers[m.session]=new RTCPeerConnection();
+    pc.onicecandidate=(ev)=>ev.candidate&&tell({type:'candidate',session:m.session,candidate:ev.candidate.candidate,sdpMLineIndex:ev.candidate.sdpMLineIndex});
+    await pc.setRemoteDescription({type:'offer',sdp:m.sdp});
+    if(rtc!=='dark')pc.addTrack(cam.getVideoTracks()[0],cam);
+    const answer=await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    tell({type:'answer',session:m.session,sdp:answer.sdp});
+  };
 </script>`;
 
 const server = createServer((req, res) => {
@@ -87,7 +116,33 @@ const server = createServer((req, res) => {
   res.writeHead(404).end();
 });
 
-const wss = new WebSocketServer({ server, path: '/api/websocket' });
+// Both WebSocket endpoints share the HTTP server, so route upgrades by path.
+const wss = new WebSocketServer({ noServer: true });
+const rtcWss = new WebSocketServer({ noServer: true });
+server.on('upgrade', (req, socket, head) => {
+  const target = { '/api/websocket': wss, '/mock-rtc': rtcWss }[new URL(req.url, 'http://x').pathname];
+  if (!target) { socket.destroy(); return; }
+  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
+});
+
+// The mock TV page that answers WebRTC offers (the latest one opened), and
+// which HA client and subscription each WebRTC session belongs to.
+let rtcPeer = null;
+const rtcSessions = new Map();
+rtcWss.on('connection', (peer) => {
+  rtcPeer = peer;
+  peer.on('close', () => { if (rtcPeer === peer) rtcPeer = null; });
+  peer.on('message', (raw) => {
+    const m = JSON.parse(raw);
+    const s = rtcSessions.get(m.session);
+    if (!s) return;
+    const event = m.type === 'answer' ? { type: 'answer', answer: m.sdp }
+      : m.type === 'candidate' ? { type: 'candidate', candidate: { candidate: m.candidate, sdpMLineIndex: m.sdpMLineIndex } }
+      : { type: 'error', code: 'mock', message: m.message };
+    s.ws.send(JSON.stringify({ id: s.id, type: 'event', event }));
+  });
+});
+
 wss.on('connection', (ws) => {
   let authed = false;
   const send = (m) => ws.send(JSON.stringify(m));
@@ -115,9 +170,20 @@ wss.on('connection', (ws) => {
         return result(m.id, { url: '/api/hls/mock/master_playlist.m3u8' });
       case 'camera/webrtc/get_client_config':
         return result(m.id, { configuration: {} });
-      case 'camera/webrtc/offer':
+      case 'camera/webrtc/offer': {
         result(m.id, null);
-        return send({ id: m.id, type: 'event', event: { type: 'error', code: 'mock', message: 'mock HA has no WebRTC' } });
+        if (!rtcPeer) {
+          return send({ id: m.id, type: 'event', event: { type: 'error', code: 'mock', message: 'open /tv.html: the mock TV page answers WebRTC' } });
+        }
+        const session = `mock-${m.id}-${Date.now()}`;
+        rtcSessions.set(session, { ws, id: m.id });
+        send({ id: m.id, type: 'event', event: { type: 'session', session_id: session } });
+        rtcPeer.send(JSON.stringify({ type: 'offer', session, sdp: m.offer }));
+        return;
+      }
+      case 'camera/webrtc/candidate':
+        rtcPeer?.send(JSON.stringify({ type: 'candidate', session: m.session_id, candidate: m.candidate }));
+        return result(m.id, null);
       case 'unsubscribe_events':
         return result(m.id, null);
       default:

@@ -8,6 +8,8 @@
 (function (global) {
   'use strict';
 
+  var RTC_CONFIG_TTL = 5 * 60 * 1000;
+
   function HAClient(baseUrl, token) {
     this.baseUrl = String(baseUrl || '').replace(/\/+$/, '');
     this.token = token;
@@ -17,6 +19,7 @@
     this.subscriptions = {};  // id -> callback
     this.connected = false;
     this.haVersion = null;
+    this.rtcConfigs = {};     // entity_id -> {at, config}
   }
 
   HAClient.prototype.wsUrl = function () {
@@ -181,9 +184,19 @@
       .then(function (r) { return self.abs(r.url); });
   };
 
+  /**
+   * Kept for a few minutes: every WebRTC start waits for it, and it only changes
+   * when HA renews its TURN credentials.
+   */
   HAClient.prototype.webrtcClientConfig = function (entityId) {
-    return this.send({ type: 'camera/webrtc/get_client_config', entity_id: entityId })
-      .catch(function () { return { configuration: {} }; });
+    var self = this;
+    var hit = self.rtcConfigs[entityId];
+    if (hit && Date.now() - hit.at < RTC_CONFIG_TTL) return Promise.resolve(hit.config);
+    return self.send({ type: 'camera/webrtc/get_client_config', entity_id: entityId })
+      .then(function (config) {
+        self.rtcConfigs[entityId] = { at: Date.now(), config: config };
+        return config;
+      }, function () { return { configuration: {} }; });
   };
 
   global.HAClient = HAClient;

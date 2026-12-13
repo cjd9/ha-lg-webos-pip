@@ -12,7 +12,8 @@
       ['mjpeg', 'MJPEG (recommended over live TV)'],
       ['snapshot', 'Snapshots (works with every camera)'],
       ['hls', 'HLS video'],
-      ['webrtc', 'WebRTC (lowest latency)']
+      ['webrtc', 'WebRTC (lowest latency)'],
+      ['live', 'Live (snapshot, then WebRTC)']
     ],
     position: [
       ['top-right', 'Top right'],

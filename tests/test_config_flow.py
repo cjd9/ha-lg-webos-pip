@@ -43,12 +43,13 @@ async def test_options_flow(hass: HomeAssistant, tv, webos_calls) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
 
-    new = {**OPTIONS, "position": "top-left"}
+    new = {**OPTIONS, "position": "top-left", "mode": "live"}
     del new["token"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], new)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert entry.options["position"] == "top-left"
+    assert entry.options["mode"] == "live"
     assert "token" not in entry.options
 
 

@@ -31,7 +31,7 @@ SUBENTRY_TRIGGER: Final = "trigger"
 CONF_TRIGGER_ENTITIES: Final = "trigger_entities"
 CONF_TRIGGER_STATE: Final = "trigger_state"
 
-MODES: Final = ["mjpeg", "snapshot", "hls", "webrtc"]
+MODES: Final = ["mjpeg", "snapshot", "hls", "webrtc", "live"]
 POSITIONS: Final = ["top-right", "top-left", "bottom-right", "bottom-left"]
 
 DEFAULT_MODE: Final = "mjpeg"

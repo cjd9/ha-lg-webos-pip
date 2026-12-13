@@ -131,7 +131,8 @@
         "mjpeg": "MJPEG (best over live TV)",
         "snapshot": "Snapshots (works with every camera)",
         "hls": "HLS video",
-        "webrtc": "WebRTC (lowest latency)"
+        "webrtc": "WebRTC (lowest latency)",
+        "live": "Live (snapshot at once, then WebRTC)"
       }
     },
     "position": {
@@ -187,7 +188,7 @@
         },
         "mode": {
           "name": "Stream type",
-          "description": "mjpeg, snapshot, hls or webrtc."
+          "description": "mjpeg, snapshot, hls, webrtc or live."
         },
         "position": {
           "name": "Position",

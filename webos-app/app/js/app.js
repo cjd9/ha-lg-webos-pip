@@ -4,8 +4,9 @@
  *
  * Launch params (sent by the Home Assistant integration via
  * webostv.command -> system.launcher/launch):
- *   {camera | url, title, mode, position, size, timeout, muted, refresh}
+ *   {camera | url, title, mode, position, size, timeout, muted, refresh, debug}
  *       show a PIP; launching again while open swaps the feed
+ *       (debug: true shows how long each step took)
  *   {close: true}                     hide the PIP
  *   {connect: {url, token}}           store the HA connection on the TV
  *                                     (may be combined with a camera)
@@ -31,6 +32,7 @@
   var spinner = document.getElementById('spinner');
   var video = document.getElementById('video');
   var toast = document.getElementById('toast');
+  var stats = document.getElementById('stats');
 
   var ha = null;
   var haKey = '';          // url|token the current client was made for
@@ -42,6 +44,11 @@
 
   var player = new Player(video, document.getElementById('frame'), function (state, info) {
     spinner.classList.toggle('hidden', state !== 'loading');
+    if (state === 'playing') {
+      var text = timingText(info);
+      if (window.console) console.info('[pip] ' + text);
+      stats.textContent = text;
+    }
     // Size the box to the feed (e.g. 4:3 doorbells) without CSS aspect-ratio,
     // which is unavailable in the Chromium 87 engine used by webOS 22.
     if (state === 'playing' && info.width && info.height && !pip.classList.contains('fill')) {
@@ -85,7 +92,9 @@
       size: clamp(Number(pick('size')), 10, 100) / 100,
       timeout: Math.max(0, Number(pick('timeout')) || 0),
       refresh: Number(params.refresh) || 500,
-      muted: String(params.muted === undefined ? true : params.muted) !== 'false'
+      muted: String(params.muted === undefined ? true : params.muted) !== 'false',
+      debug: String(params.debug) === 'true',
+      t0: now()   // timings are measured from here
     };
   }
 
@@ -157,6 +166,8 @@
     preparePip(opts);
     video.muted = opts.muted;
     label.textContent = opts.title;
+    stats.textContent = '';
+    stats.classList.toggle('hidden', !opts.debug);
 
     if (!opts.camera && !opts.url) {
       showError('No camera chosen. Pick a default camera in setup, or choose one in Home Assistant.');
@@ -169,6 +180,7 @@
   function attempt(id, opts, conn) {
     connectHA(conn).then(function (client) {
       if (id !== showId) return;
+      if (opts.ha === undefined) opts.ha = Math.round(now() - opts.t0);
       if (!label.textContent && opts.camera) {
         client.friendlyName(opts.camera).then(function (n) {
           if (id === showId && !label.textContent) label.textContent = n;
@@ -190,6 +202,7 @@
     var s = Store.get();
     preparePip(resolve({ timeout: seconds }, s));
     label.textContent = '';
+    stats.classList.add('hidden');
     spinner.classList.add('hidden');
     errorBox.textContent = text;
     errorBox.classList.add('info');
@@ -260,6 +273,20 @@
     if (webos && typeof webos.hide === 'function') webos.hide();
     else if (webos && typeof webos.close === 'function') webos.close();
     else window.close();
+  }
+
+  /** "webrtc: ha 0.0 s · snapshot 0.3 s · … · live 2.3 s" for the debug line and the console. */
+  function timingText(info) {
+    var t = info.timings || {};
+    var parts = [];
+    Object.keys(t).sort(function (a, b) { return t[a] - t[b]; }).forEach(function (k) {
+      parts.push(k + ' ' + (t[k] / 1000).toFixed(1) + ' s');
+    });
+    return info.mode + ': ' + parts.join(' · ') + (info.fallback ? ' (' + info.fallback + ')' : '');
+  }
+
+  function now() {
+    return window.performance && performance.now ? performance.now() : Date.now();
   }
 
   function clamp(n, lo, hi) {
