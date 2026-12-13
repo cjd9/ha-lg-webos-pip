@@ -44,6 +44,9 @@ Verified on an LG OLED G4 (webOS 24, firmware 43.21.73) in Developer Mode, witho
 | OLED83G45LW (G4, 2024) | 43.21.96 | MJPEG and WebRTC (UniFi doorbell); YouTube, Netflix and Oneplay keep playing under a PIP | maintainer |
 | OLED65G4 (G4, 2024) | 23.23.30 | Works with MJPEG | #7 |
 | 32LR60006LA | 13.50.35 | Works | #8 |
+| OLED65C1PVA (C1, 2021, webOS 6) | | MJPEG and WebRTC; Netflix and YouTube keep playing under a PIP (main after #16) | #15 |
+| 55UH650V (webOS 3) and UH650V (webOS 3.5) | | MJPEG and snapshot | #17 |
+| OLED CX (2020, webOS 5) | | PIP doesn't appear over HDMI or Netflix; testing the overlay build | #18 |
 | webOS 22 TV | | Works after the PIP sizing fix | #6 |
 | C8 (2018, webOS 4) | | MJPEG works with a CSS sizing fix that #6 has since replaced; not retested | #10 |
 | G4 (2024) | | WebRTC with a Nest Hello doorbell | #10 |
@@ -241,6 +244,7 @@ Launching again while the PIP is open swaps the feed and restarts the timer.
 | "Authentication failed" | The token was deleted or mistyped. Create a new one. |
 | A video stops (black screen) when the PIP appears | The TV app wasn't running yet. Check the **Keep the TV app running in the background** option, and go to the TV's home screen once after turning it on. |
 | Black box, spinner forever | Try `mode: snapshot`. Check that the TV can reach the HA URL (not `homeassistant.local` unless the TV resolves it). |
+| The PIP never appears over other apps, but nothing is interrupted (webOS 5 and older) | The TV likely ignores the window switch the app uses. Build the overlay version: `cd webos-app && npm install && WINDOW_TYPE=overlay npm run install-tv`. Each PIP then starts the app, which can briefly interrupt the video. Please report the result in [#18](https://github.com/iDaddyCz/ha-lg-webos-pip/issues/18). |
 | App vanished from the TV | The Developer Mode session expired. Extend it and reinstall the app. |
 | `ares-novacom --getkey` fails | Turn **Key Server** on in the Developer Mode app. |
 
@@ -255,6 +259,7 @@ npm run mock                  # then open http://localhost:8124/tv.html
 npm run install-tv            # build, package and install on the TV registered as "tv"
 npm run inspect               # Chrome DevTools for the app on the TV
 cp .env.example .env          # optional: bake defaults into your own build (never publish it)
+WINDOW_TYPE=overlay npm run install-tv   # overlay app for webOS 5 and older (see Troubleshooting)
 
 # Integration
 python3 -m venv .venv && .venv/bin/pip install -r requirements_test.txt

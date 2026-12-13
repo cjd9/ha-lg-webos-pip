@@ -8,18 +8,25 @@
  * the remote. The setup screen switches back to a normal, focused window.
  *
  * These window properties are private webOS APIs; they work without root.
+ *
+ * A build made with WINDOW_TYPE=overlay is an overlay app instead: it keeps
+ * its window type, because webOS 5 and older may ignore the switch, and only
+ * drops focus and remote input for the PIP.
  */
 (function (global) {
   'use strict';
 
   var sys = global.webOSSystem || global.PalmSystem || null;
+  var overlay = (global.APP_INFO || {}).windowType === 'overlay';
   var timers = [];
 
   function apply(passive) {
     if (!sys) return;
     try {
       if (sys.setWindowProperty) {
-        sys.setWindowProperty('_WEBOS_WINDOW_TYPE', passive ? '_WEBOS_WINDOW_TYPE_FLOATING' : '_WEBOS_WINDOW_TYPE_CARD');
+        if (!overlay) {
+          sys.setWindowProperty('_WEBOS_WINDOW_TYPE', passive ? '_WEBOS_WINDOW_TYPE_FLOATING' : '_WEBOS_WINDOW_TYPE_CARD');
+        }
         sys.setWindowProperty('needFocus', passive ? 'false' : 'true');
       }
       if (sys.setInputRegion) {
