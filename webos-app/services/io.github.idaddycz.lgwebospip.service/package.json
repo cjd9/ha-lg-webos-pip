@@ -1,0 +1,10 @@
+{
+  "name": "io.github.idaddycz.lgwebospip.service",
+  "version": "1.0.0",
+  "description": "HA PIP pull-mode watcher: keeps the Home Assistant WebSocket open and raises the PIP app",
+  "main": "service.js",
+  "private": true,
+  "dependencies": {
+    "ws": "1.1.5"
+  }
+}

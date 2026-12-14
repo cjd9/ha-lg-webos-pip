@@ -1,0 +1,10 @@
+{
+  "id": "io.github.idaddycz.lgwebospip.service",
+  "description": "HA PIP pull-mode watcher",
+  "services": [
+    {
+      "name": "io.github.idaddycz.lgwebospip.service",
+      "description": "Watches a Home Assistant helper and raises the HA PIP app"
+    }
+  ]
+}

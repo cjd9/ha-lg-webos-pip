@@ -101,6 +101,7 @@
   function route(params) {
     if (params.connect && params.connect.url && params.connect.token) {
       Store.save({ url: String(params.connect.url).replace(/\/+$/, ''), token: params.connect.token });
+      startPullMode();
     }
     if (params.close) {
       closePip();
@@ -293,10 +294,142 @@
     return isNaN(n) ? 30 : Math.min(hi, Math.max(lo, n));
   }
 
+  // ---------- pull mode: HA → helper entity → TV ----------
+  //
+  // For TVs Home Assistant can't reach (e.g. on another router/ISP), so HA can't
+  // launch this app. Instead the app keeps a WebSocket open to HA and watches one
+  // helper entity (config `watch`, e.g. input_text.lg_tv_pip). An automation sets
+  // it to a command such as
+  //   PIP {"camera":"camera.front_cam","title":"Main door","timeout":30,"t":1734…}
+  // ("PIP " stops HA's template engine turning the JSON into a dict; "t" makes
+  // every command a new state). The app then relaunches itself with those params,
+  // which makes webOS raise its passive floating window over the app in front,
+  // exactly as an external launch from HA would. Needs only a non-admin token:
+  // subscribe_entities is allowed for any user who can read the entity.
+
+  var WATCH = (window.HA_CONFIG && window.HA_CONFIG.watch) || '';
+  var PING_MS = 30000;        // also keeps Cloudflare from idling the socket out
+  var PONG_TIMEOUT = 10000;
+  var MAX_BACKOFF = 60000;
+  var PARAM_KEYS = ['camera', 'url', 'title', 'mode', 'position', 'size', 'timeout',
+                    'muted', 'refresh', 'debug', 'close'];
+  var watching = false;
+  var watchBackoff = 2000;
+  var lastCommand = null;
+  var pingTimer = null;
+  var bridges = [];
+
+  function log(text) { if (window.console) console.info('[pip] ' + text); }
+
+  function startWatch() {
+    if (!WATCH || watching) return;
+    var conn = Store.get();
+    if (!conn.url || !conn.token) return;
+    watching = true;
+    connectHA(conn).then(function (client) {
+      client.onDisconnect = watchLost;
+      return client.subscribe({ type: 'subscribe_entities', entity_ids: [WATCH] }, onWatchEvent)
+        .then(function () {
+          watchBackoff = 2000;
+          clearInterval(pingTimer);
+          pingTimer = setInterval(function () { ping(client); }, PING_MS);
+          log('watching ' + WATCH);
+        });
+    }).catch(function (e) {
+      log('watch failed: ' + (e.message || e));
+      if (e.fatal) { watching = false; return; } // bad token: don't hammer HA
+      watchLost();
+    });
+  }
+
+  function watchLost() {
+    clearInterval(pingTimer);
+    pingTimer = null;
+    if (!watching) return;
+    watching = false;
+    var wait = watchBackoff;
+    watchBackoff = Math.min(MAX_BACKOFF, watchBackoff * 2);
+    log('watch connection lost, retrying in ' + wait / 1000 + ' s');
+    setTimeout(startWatch, wait);
+  }
+
+  function ping(client) {
+    var answered = false;
+    client.send({ type: 'ping' }).then(function () { answered = true; }, function () {});
+    setTimeout(function () { if (!answered && client.connected) client.close(); }, PONG_TIMEOUT);
+  }
+
+  function onWatchEvent(ev) {
+    // "a" = full state, sent on (re)subscribe: remember it, but it isn't a new
+    // command, so a TV that turns on later doesn't replay an old popup.
+    var added = ev.a && ev.a[WATCH];
+    if (added) { lastCommand = added.s; return; }
+    var changed = ev.c && ev.c[WATCH] && ev.c[WATCH]['+'];
+    if (!changed || changed.s === undefined || changed.s === lastCommand) return;
+    lastCommand = changed.s;
+    runCommand(String(changed.s));
+  }
+
+  function runCommand(text) {
+    var cmd;
+    try { cmd = JSON.parse(text.replace(/^\s*PIP\s+/i, '')); } catch (e) { cmd = null; }
+    if (!cmd || typeof cmd !== 'object') { log('ignored command: ' + text.slice(0, 60)); return; }
+    var params = {};
+    PARAM_KEYS.forEach(function (k) { if (cmd[k] !== undefined) params[k] = cmd[k]; });
+    if (!params.close && !params.camera && !params.url) return;
+    log('command: ' + JSON.stringify(params));
+    relaunchSelf(params);
+  }
+
+  function relaunchSelf(params) {
+    if (typeof PalmServiceBridge === 'undefined') { route(params); return; } // desktop testing
+    var bridge = new PalmServiceBridge();
+    bridge.onservicecallback = function (resp) {
+      var r = parseParams(resp);
+      if (r && r.returnValue === false) {
+        log('self-launch failed (' + (r.errorText || r.errorCode) + '), showing directly');
+        route(params);
+      }
+      var i = bridges.indexOf(bridge);
+      if (i >= 0) bridges.splice(i, 1);
+    };
+    bridges.push(bridge); // keep a reference until webOS answers
+    bridge.call('luna://com.webos.applicationManager/launch',
+      JSON.stringify({ id: appInfo.id, params: params }));
+  }
+
+  // On the TV, pull mode runs in the bundled JS service: webOS freezes this app
+  // in the background, but not the service's own Node process. Calling start
+  // also (re)starts the service if webOS stopped it, so it's sent on every
+  // launch. The in-app watcher above is only the fallback where there is no
+  // service (desktop browser, mock HA).
+  function startPullMode() {
+    if (!WATCH) return;
+    var conn = Store.get();
+    if (!conn.url || !conn.token) return;
+    if (typeof PalmServiceBridge === 'undefined') { startWatch(); return; }
+    var bridge = new PalmServiceBridge();
+    bridges.push(bridge);
+    bridge.onservicecallback = function (resp) {
+      var r = parseParams(resp);
+      var i = bridges.indexOf(bridge);
+      if (i >= 0) bridges.splice(i, 1);
+      if (r && r.returnValue) {
+        log('pull mode: service ' + (r.state || 'started'));
+      } else {
+        log('service unavailable (' + ((r && (r.errorText || r.errorCode)) || 'no reply') + '), watching in-app');
+        startWatch();
+      }
+    };
+    bridge.call('luna://' + appInfo.id + '.service/start',
+      JSON.stringify({ url: conn.url, token: conn.token, watch: WATCH }));
+  }
+
   // ---------- events ----------
 
   document.addEventListener('webOSRelaunch', function (e) {
     route(parseParams(e.detail || (webos && webos.launchParams)));
+    startPullMode();
   });
 
   // Keys only arrive while the window takes the remote: in setup they drive
@@ -316,4 +449,5 @@
   });
 
   route(initialParams());
+  startPullMode();
 })();

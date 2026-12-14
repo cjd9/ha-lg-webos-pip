@@ -68,6 +68,7 @@
       };
 
       ws.onclose = function () {
+        var wasConnected = self.connected;
         self.connected = false;
         Object.keys(self.pending).forEach(function (id) {
           self.pending[id].reject(new Error('Connection lost'));
@@ -78,6 +79,8 @@
           settled = true;
           reject(new Error('Cannot reach ' + self.wsUrl()));
         }
+        // Lets long-lived subscribers (pull mode) reconnect after a drop.
+        if (wasConnected && typeof self.onDisconnect === 'function') self.onDisconnect();
       };
     });
   };
@@ -87,7 +90,11 @@
   };
 
   HAClient.prototype.handle = function (m) {
-    if (m.type === 'result') {
+    if (m.type === 'pong') {
+      // Reply to {type: 'ping'}: HA answers with type 'pong', not 'result'.
+      var pp = this.pending[m.id];
+      if (pp) { delete this.pending[m.id]; pp.resolve(); }
+    } else if (m.type === 'result') {
       var p = this.pending[m.id];
       if (!p) return;
       delete this.pending[m.id];

@@ -194,6 +194,52 @@ action: lg_webos_pip.close
 | `webrtc` | Lowest latency (HA 2024.11+ with go2rtc). Same decoder caveat as HLS. The first frame waits for the camera's next keyframe, so it can take a few seconds to appear. |
 | `live` | Shows snapshots straight away and starts WebRTC underneath them. The video takes over from its first frame. If WebRTC fails or shows nothing for 15 s, MJPEG takes over, then snapshots if MJPEG fails too. Use it when WebRTC is slow to start on your TV or camera. |
 
+## Pull mode (TV on a network Home Assistant can't reach)
+
+The normal setup has HA **launch** the TV app, so HA must reach the TV. If the TV is on another router or
+ISP (for example the faster line, while HA sits on the home LAN), HA can't. In pull mode the TV app keeps a
+WebSocket open to HA instead and waits for commands. Only the TV connects out, and a non-admin token is
+enough.
+
+1. **Create a helper in HA:** Settings → Devices & services → Helpers → Create helper → **Text**, e.g.
+   `LG TV PIP` (`input_text.lg_tv_pip`), with **max length 255**.
+2. **Build the TV app with pull mode on.** In `webos-app/.env` set `HA_URL` to an address the TV can reach
+   (e.g. your public HA URL), `HA_TOKEN`, and `HA_WATCH=input_text.lg_tv_pip`. Then `npm run install-tv`.
+   Open the app once from the TV's app list and press Home: it keeps watching from the background.
+3. **Show a PIP from any automation** by setting the helper:
+
+   ```yaml
+   action: input_text.set_value
+   target:
+     entity_id: input_text.lg_tv_pip
+   data:
+     value: >-
+       PIP {"camera":"camera.front_door","title":"Front door","timeout":30,"t":{{ now().timestamp() | int }}}
+   ```
+
+   - `PIP ` stops HA's template engine from turning the JSON into a dict.
+   - `t` makes every command a new state, so the same camera can be shown twice in a row.
+   - The fields match the [launch parameters](#launch-parameters-advanced). `PIP {"close":true}` closes the PIP.
+
+**The watching runs in a bundled JS service** (`webos-app/services/io.github.idaddycz.lgwebospip.service`),
+not in the app. webOS freezes a web app in the background: its timers and socket callbacks stop until it
+is relaunched, so the app can't react on its own. The service runs in its own Node process. It keeps the HA
+WebSocket open and, on a command, calls `luna://com.webos.applicationManager/launch` for the app, the same
+call HA's `webostv.command` makes, so the PIP appears over whatever is playing. The app hands the
+connection to the service (`start`) on every launch. It watches in-app only where there is no service,
+such as a desktop browser or the mock. `luna://io.github.idaddycz.lgwebospip.service/status` reports
+the connection state and counters.
+
+The service targets **Node v0.12**, the JS-service runtime on webOS 4.5 (verified on an LG OLED C9). So
+it's ES5 only, and `ws` is pinned to 1.1.5, the last release that supports Node 0.12. `npm run package`
+installs it from the service's lockfile. When the app (re)connects it ignores
+the helper's current value, so turning the TV on never replays an old popup. It pings HA every 30 s and
+reconnects with backoff if the connection drops.
+
+Limits: the app must have been opened once since the TV last rebooted, which starts the service (on a
+rooted TV, start it from a Homebrew Channel startup script). The HA integration's background keep-alive and TV-off checks don't
+apply, because the integration isn't used.
+
 ## Launch parameters (advanced)
 
 To launch the TV app another way (e.g. `webostv.command` directly, or `ares-launch`), these are its parameters:

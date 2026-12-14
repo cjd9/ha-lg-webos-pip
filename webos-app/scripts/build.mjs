@@ -23,7 +23,8 @@ function readEnv(file) {
 }
 
 const env = mock
-  ? { HA_URL: 'http://localhost:8124', HA_TOKEN: 'mock-token', HA_CAMERA: 'camera.front_door', HA_TIMEOUT: '0' }
+  ? { HA_URL: 'http://localhost:8124', HA_TOKEN: 'mock-token', HA_CAMERA: 'camera.front_door', HA_TIMEOUT: '0',
+      HA_WATCH: 'input_text.lg_tv_pip' }
   : { ...readEnv(join(root, '.env')), ...process.env };
 
 // Only values that are actually set, so settings saved on the TV take over.
@@ -34,7 +35,8 @@ const config = Object.fromEntries(Object.entries({
   mode: env.HA_MODE,
   position: env.HA_POSITION,
   size: env.HA_SIZE && Number(env.HA_SIZE),
-  timeout: env.HA_TIMEOUT && Number(env.HA_TIMEOUT)
+  timeout: env.HA_TIMEOUT && Number(env.HA_TIMEOUT),
+  watch: env.HA_WATCH
 }).filter(([, v]) => v !== undefined && v !== ''));
 
 const appinfo = JSON.parse(readFileSync(join(root, 'app/appinfo.json'), 'utf8'));

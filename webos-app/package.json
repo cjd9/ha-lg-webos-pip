@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "check": "node scripts/check-ha.mjs",
-    "package": "npm run build && rm -rf dist && ares-package build -o dist",
+    "package": "npm run build && npm ci --prefix services/io.github.idaddycz.lgwebospip.service --omit=dev --no-audit --no-fund && rm -rf dist && ares-package build services/io.github.idaddycz.lgwebospip.service -o dist",
     "install-tv": "npm run package && ares-install -d ${TV:-tv} dist/*.ipk",
     "launch": "ares-launch -d ${TV:-tv} io.github.idaddycz.lgwebospip",
     "inspect": "ares-inspect -d ${TV:-tv} --app io.github.idaddycz.lgwebospip --open",

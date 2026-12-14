@@ -17,6 +17,8 @@ const appDir = join(root, '.mock/app');
 const media = join(root, '.mock/media');
 const PORT = 8124;
 const CAMERAS = { 'camera.front_door': 'Front Door', 'camera.garden': 'Garden' };
+const helpers = { 'input_text.lg_tv_pip': '' };   // pull mode (see /mock/set)
+const entityWatchers = new Set();                  // {ws, id, ids} per subscribe_entities
 
 rmSync(media, { recursive: true, force: true });
 mkdirSync(media, { recursive: true });
@@ -91,6 +93,22 @@ const server = createServer((req, res) => {
   const p = url.pathname;
 
   if (p === '/' || p === '/tv.html') { res.writeHead(200, { 'Content-Type': 'text/html' }).end(TV_PAGE); return; }
+
+  // Pull mode: /mock/set?entity=input_text.lg_tv_pip&value=PIP%20{...} changes a
+  // helper's state and pushes it to subscribe_entities watchers, like HA does.
+  if (p === '/mock/set') {
+    const entity = url.searchParams.get('entity') || 'input_text.lg_tv_pip';
+    const value = url.searchParams.get('value') || '';
+    helpers[entity] = value;
+    let n = 0;
+    for (const w of entityWatchers) {
+      if (w.ws.readyState !== 1 || (w.ids && !w.ids.includes(entity))) continue;
+      w.ws.send(JSON.stringify({ id: w.id, type: 'event', event: { c: { [entity]: { '+': { s: value, lc: Date.now() / 1000 } } } } }));
+      n++;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain' }).end(`set ${entity}; pushed to ${n} watcher(s)\n`);
+    return;
+  }
   if (p.startsWith('/app/')) { sendFile(res, join(appDir, normalize(p.slice(5)).replace(/^(\.\.[/\\])+/, ''))); return; }
 
   const cam = p.match(/^\/api\/camera_proxy(_stream)?\/(camera\.\w+)$/);
@@ -185,7 +203,18 @@ wss.on('connection', (ws) => {
         rtcPeer?.send(JSON.stringify({ type: 'candidate', session: m.session_id, candidate: m.candidate }));
         return result(m.id, null);
       case 'unsubscribe_events':
+        for (const w of entityWatchers) if (w.ws === ws && w.id === m.subscription) entityWatchers.delete(w);
         return result(m.id, null);
+      case 'ping':
+        return send({ id: m.id, type: 'pong' });
+      case 'subscribe_entities': {
+        const ids = m.entity_ids || null;
+        entityWatchers.add({ ws, id: m.id, ids });
+        result(m.id, null);
+        const a = {};
+        for (const [eid, s] of Object.entries(helpers)) if (!ids || ids.includes(eid)) a[eid] = { s, a: {}, c: '', lc: 0 };
+        return send({ id: m.id, type: 'event', event: { a } });
+      }
       default:
         return fail(m.id, 'unknown command ' + m.type);
     }
