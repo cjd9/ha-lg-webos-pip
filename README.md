@@ -49,6 +49,7 @@ Verified on an LG OLED G4 (webOS 24, firmware 43.21.73) in Developer Mode, witho
 | OLED CX (2020, webOS 5) | | PIP doesn't appear over HDMI or Netflix; testing the overlay build | #18 |
 | webOS 22 TV | | Works after the PIP sizing fix | #6 |
 | C8 (2018, webOS 4) | | MJPEG works with a CSS sizing fix that #6 has since replaced; not retested | #10 |
+| OLED55C9PTA (C9, 2019, webOS 4.5) | 05.50.00 | MJPEG via [pull mode](#pull-mode-tv-on-a-network-home-assistant-cant-reach). The default build shows over live TV only. The **overlay build** (`WINDOW_TYPE=overlay`) shows over YouTube and Netflix, which keep playing. The pull-mode service doesn't survive a power-off, so open the app once after turning the TV on | this fork |
 | G4 (2024) | | WebRTC with a Nest Hello doorbell | #10 |
 
 Tried it on another model? Open an issue with the model, firmware and what worked, and it'll be added here.
