@@ -49,6 +49,8 @@ var stats = {
   connects: 0,
   commands: 0,
   launches: 0,
+  standbyLaunches: 0,
+  lastStandbyLaunchAt: null,
   lastCommandAt: null,
   lastError: loadError,
   node: process.version,
@@ -90,6 +92,8 @@ service.register('status', function (msg) {
     connects: stats.connects,
     commands: stats.commands,
     launches: stats.launches,
+    standbyLaunches: stats.standbyLaunches,
+    lastStandbyLaunchAt: stats.lastStandbyLaunchAt,
     lastCommandAt: stats.lastCommandAt,
     lastError: stats.lastError,
     node: stats.node,
@@ -167,6 +171,12 @@ function handle(m) {
       stats.state = 'watching';
       backoff = 2000;
       log('watching ' + cfg.watch);
+      // A reconnect usually means the TV just woke from standby (remote off/on).
+      // Standby kills the app but not this service, and a fresh launch over
+      // Netflix/YouTube can fail to show. So restart the app now, invisibly,
+      // while the TV is most likely still on its home screen; every PIP after
+      // that is a relaunch of a running app. Harmless if it's already running.
+      if (stats.connects > 1) launchApp({ standby: true }, 'standby (reconnect)');
     } else {
       stats.lastError = 'subscribe failed: ' + JSON.stringify(m.error || {});
       if (ws) ws.close();
@@ -223,9 +233,19 @@ function runCommand(text) {
   stats.commands++;
   stats.lastCommandAt = new Date().toISOString();
   log('command: ' + JSON.stringify(params));
+  launchApp(params, 'command');
+}
+
+function launchApp(params, why) {
   service.call('luna://com.webos.applicationManager/launch', { id: APP_ID, params: params }, function (resp) {
     var r = (resp && resp.payload) || {};
-    if (r.returnValue === false) stats.lastError = 'launch failed: ' + (r.errorText || r.errorCode);
-    else stats.launches++;
+    if (r.returnValue === false) {
+      stats.lastError = 'launch (' + why + ') failed: ' + (r.errorText || r.errorCode);
+    } else if (params.standby) {
+      stats.standbyLaunches++;
+      stats.lastStandbyLaunchAt = new Date().toISOString();
+    } else {
+      stats.launches++;
+    }
   });
 }
